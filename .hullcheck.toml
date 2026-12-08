@@ -16,6 +16,6 @@ id = "DS-0026"
 reason = "Short-lived CLI container, no healthcheck"
 
 [[ignore]]
-id = "*ssrf*"
+id = "python_urlopen_rule-urllib-urlopen"
 path = "hullcheck/intel.py"
 reason = "Fixed https endpoints (CISA, FIRST, OSV); only advisory ids are appended"
