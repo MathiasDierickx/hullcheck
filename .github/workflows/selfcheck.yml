@@ -1,0 +1,23 @@
+# hullcheck scans its own repository with the freshly built image.
+name: selfcheck
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions: {}
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build
+        run: docker build -q -t hullcheck:ci .
+      - name: Scan this repository
+        run: docker run --rm -v "$PWD:/src" -e GITHUB_STEP_SUMMARY=/src/.hullcheck/step-summary.md hullcheck:ci --fail-on high
+      - if: always()
+        run: cat .hullcheck/step-summary.md >> "$GITHUB_STEP_SUMMARY" || true

@@ -1,0 +1,159 @@
+# hullcheck
+
+**One command. Every open-source security check. One report.**
+
+Point hullcheck at a git repository and it runs a full set of proven open-source
+scanners, merges what they find, ranks it by real-world risk and writes one
+readable report. No accounts, no config, no code leaves your machine.
+
+```sh
+docker run --rm -v "$PWD:/src" -v hullcheck-cache:/cache ghcr.io/mathiasdierickx/hullcheck
+```
+
+That's it. Open `.hullcheck/report.html`.
+
+Works with Docker on macOS, Linux and Windows, and in any CI that runs containers.
+On Windows PowerShell use `${PWD}` instead of `$PWD`.
+
+```
+hullcheck · my-app · 41 open findings (29 in production code)
+  2 critical   9 high   18 medium   10 low   2 info
+  3 disclosed in the last 30 days
+
+Fix first:
+  critical lodash 4.17.20: 3 advisories, upgrade to 4.17.21
+           web/package-lock.json
+  critical AWS Access Key
+           deploy/settings.py:12
+  high     Image user should not be 'root'
+           Dockerfile  (+1 more)
+  ...
+
+Full report: ./.hullcheck/report.html
+```
+
+## What it checks
+
+| | Checks | Engine |
+|---|---|---|
+| Vulnerable dependencies | npm, pnpm, yarn, NuGet (also `.csproj` without lockfile), Maven, Gradle, pip, Poetry, uv, Pipenv, Go, Cargo, Composer, RubyGems, Pub, Swift, Conan, … | Grype + OSV-Scanner |
+| Actively exploited and likely-exploited | CISA Known Exploited Vulnerabilities, FIRST EPSS score per CVE | Grype + live feeds |
+| Newly disclosed | Advisories published in the last 30 days are flagged `new` | OSV.dev |
+| Malicious packages | Typosquats and hijacked packages (OpenSSF malicious-packages feed) | OSV-Scanner |
+| Secrets in code | API keys, tokens, private keys, connection strings | Trivy |
+| Secrets in git history | Everything ever committed, even if deleted since | Gitleaks |
+| Code issues (SAST) | Injection, deserialization, crypto, XSS, SSRF, path traversal… in C, C#, Go, Java, JavaScript/TypeScript, Kotlin, Python, Scala, Swift | Opengrep + GitLab SAST rules |
+| Infrastructure as code | Terraform, Bicep, ARM, CloudFormation, Kubernetes, Helm, Dockerfiles | Trivy + Checkov |
+| CI/CD pipelines | GitHub Actions injection, over-broad permissions, unpinned actions; Azure Pipelines, GitLab CI | zizmor + Checkov |
+| Licenses | Forbidden and restricted licenses in dependencies | Trivy |
+| SBOM | CycloneDX bill of materials | Trivy |
+
+Stack detection is automatic: each engine finds the manifests, lockfiles and source
+files it understands. Vulnerability databases and threat feeds are downloaded fresh on
+every run (cached in the `hullcheck-cache` volume), so a daily scan picks up advisories
+published overnight without any code change.
+
+## What you get
+
+In `.hullcheck/` (kept out of `git status` automatically via `.git/info/exclude`):
+
+| File | For |
+|---|---|
+| `report.html` | People. Self-contained page: summary, **upgrade plan** per package, filterable findings with details |
+| `report.json` | Machines. All findings in one schema, independent of the tool that found them |
+| `report.sarif` | GitHub code scanning, Azure DevOps, IDEs |
+| `summary.md` | Pull-request comments and CI job summaries |
+| `sbom.cdx.json` | CycloneDX SBOM |
+| `raw/` | The original output of every tool |
+
+How the noise is cut:
+
+- **Tracked files only.** `node_modules`, build output and anything git-ignored is not scanned.
+- **Merged.** The same advisory reported by two tools, or in ten lockfiles, is one finding.
+  The same secret in 400 commits is one finding.
+- **Ranked.** Priority combines severity, CISA KEV, EPSS, whether a fix exists, how new it is,
+  and whether the code is production or tests/examples/docs/tooling.
+- **Upgrade plan.** "Upgrade next to 16.4.5: fixes 19 advisories" instead of 19 separate rows.
+
+## Options
+
+```sh
+hullcheck [repo] [--fail-on high] [--fail-on-production-only] [--offline] [--no-history]
+          [--only grype,trivy] [--skip checkov] [--exclude 'docs/**'] [--sast-rules my-rules.yml]
+          [--recent-days 14] [--out DIR] [--quiet]
+```
+
+Exit code is `1` when `--fail-on` is set and an open finding reaches that severity.
+The `bin/hullcheck` (sh) and `bin/hullcheck.ps1` (PowerShell) wrappers save typing the docker command.
+
+### Optional `.hullcheck.toml`
+
+Zero config is the default. Add a file only to accept risks or tune the scan:
+
+```toml
+[scan]
+fail_on = "high"
+exclude = ["docs/**"]
+
+[[ignore]]
+id = "GHSA-xxxx-xxxx-xxxx"        # CVE, GHSA or rule id; globs allowed
+reason = "Only used at build time"
+until = "2027-03-31"              # expires, so it gets reviewed again
+```
+
+See [examples/hullcheck.toml](examples/hullcheck.toml).
+
+## CI
+
+GitHub Actions:
+
+```yaml
+- uses: actions/checkout@v7
+  with: { fetch-depth: 0, persist-credentials: false }
+- id: scan
+  uses: MathiasDierickx/hullcheck@main
+  with: { fail-on: high }
+- if: always()
+  uses: github/codeql-action/upload-sarif@v4
+  with: { sarif_file: "${{ steps.scan.outputs.report-dir }}/report.sarif" }
+```
+
+Full examples (pinned actions, daily schedule): [GitHub](examples/github-workflow.yml),
+[Azure Pipelines](examples/azure-pipelines.yml), [GitLab CI](examples/gitlab-ci.yml).
+
+## What leaves your machine
+
+Your code never does. What hullcheck does send:
+
+- **Downloads** of vulnerability databases (Grype, Trivy), the CISA KEV catalog and EPSS scores.
+- **Package names and versions** to the OSV.dev API (OSV-Scanner). If your private package
+  names are sensitive, use `--skip osv-scanner` or `--offline`.
+- **Advisory ids** (CVE/GHSA) to OSV.dev and FIRST, to look up dates and exploit scores.
+
+`--offline` uses only cached databases and sends nothing.
+
+## Limits, honestly
+
+- SAST covers the languages above; there are no bundled SAST rules for Rust, PHP or Ruby yet
+  (their dependencies, secrets and IaC are covered).
+- Findings are not checked for reachability: a vulnerable function may never be called by your code.
+- .NET transitive dependencies are only seen with a lockfile
+  (`<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>`) or after a build (`*.deps.json`).
+- Secret detection is pattern-based: expect some false positives, and treat every true one as
+  compromised. Rotate it; deleting the file does not remove it from history.
+
+## Licensing
+
+hullcheck is Apache-2.0. The image bundles only tools and rules whose licenses allow
+commercial use, including paid consulting: Apache-2.0, MIT, LGPL. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for every component and what was left out
+on purpose, and why.
+
+## Building it yourself
+
+```sh
+docker build -t hullcheck .
+docker run --rm -v "$PWD:/src" hullcheck
+```
+
+All tool versions are pinned at the top of the `Dockerfile`; downloads are checksum-verified.

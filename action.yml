@@ -1,0 +1,39 @@
+name: hullcheck
+description: One command, every open-source security check, one report (dependencies, malware, secrets, SAST, IaC, CI)
+branding:
+  icon: shield
+  color: green
+inputs:
+  fail-on:
+    description: Fail the step when an open finding is at least this severe (critical, high, medium, low, none)
+    default: high
+  args:
+    description: Extra hullcheck arguments
+    default: ""
+  image:
+    description: Image to run
+    default: ghcr.io/mathiasdierickx/hullcheck:latest
+outputs:
+  report-dir:
+    description: Folder with report.html, report.json, report.sarif, summary.md and sbom.cdx.json
+    value: ${{ steps.scan.outputs.dir }}
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        EXTRA_ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        out="$RUNNER_TEMP/hullcheck"; mkdir -p "$out"
+        echo "dir=$out" >> "$GITHUB_OUTPUT"
+        rc=0
+        # shellcheck disable=SC2086
+        docker run --rm -v "$GITHUB_WORKSPACE:/src" -v "$out:/out" \
+          -e HULLCHECK_NAME="${GITHUB_REPOSITORY#*/}" -e GITHUB_STEP_SUMMARY=/out/step-summary.md \
+          "$IMAGE" /src --out /out --fail-on "$FAIL_ON" $EXTRA_ARGS || rc=$?
+        cat "$out/step-summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        exit $rc

@@ -1,0 +1,21 @@
+# hullcheck scanning itself.
+[[ignore]]
+id = "DS-0002"
+reason = "Runs as root so it can hand reports back to the owner of any bind-mounted repo (chown); it only reads the repo"
+
+[[ignore]]
+id = "CKV_DOCKER_3"
+reason = "Same as DS-0002"
+
+[[ignore]]
+id = "CKV_DOCKER_2"
+reason = "Short-lived CLI container, no healthcheck"
+
+[[ignore]]
+id = "DS-0026"
+reason = "Short-lived CLI container, no healthcheck"
+
+[[ignore]]
+id = "*ssrf*"
+path = "hullcheck/intel.py"
+reason = "Fixed https endpoints (CISA, FIRST, OSV); only advisory ids are appended"

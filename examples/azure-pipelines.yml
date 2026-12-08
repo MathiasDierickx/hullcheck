@@ -1,0 +1,11 @@
+# Azure DevOps: any Linux agent with Docker.
+steps:
+  - checkout: self
+    fetchDepth: 0
+  - script: |
+      docker run --rm -v "$(Build.SourcesDirectory):/src" -v "$(Build.ArtifactStagingDirectory):/out" \
+        -e HULLCHECK_NAME="$(Build.Repository.Name)" ghcr.io/mathiasdierickx/hullcheck:latest /src --out /out --fail-on high
+    displayName: hullcheck
+  - publish: $(Build.ArtifactStagingDirectory)
+    artifact: hullcheck-report
+    condition: always()

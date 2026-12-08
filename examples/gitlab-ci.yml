@@ -1,0 +1,12 @@
+# GitLab CI
+hullcheck:
+  image:
+    name: ghcr.io/mathiasdierickx/hullcheck:latest
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - python -m hullcheck "$CI_PROJECT_DIR" --out "$CI_PROJECT_DIR/hullcheck-report" --fail-on high
+  artifacts:
+    when: always
+    paths: [hullcheck-report/]

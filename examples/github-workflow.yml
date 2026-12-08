@@ -1,0 +1,33 @@
+# .github/workflows/security.yml
+name: security
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 5 * * *"     # daily: new advisories appear without code changes
+permissions: {}
+jobs:
+  hullcheck:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # SARIF upload to GitHub code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0         # full history for the secrets-in-history scan
+          persist-credentials: false
+      - id: scan
+        uses: MathiasDierickx/hullcheck@main   # pin to a release tag or commit
+        with:
+          fail-on: high
+      - if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: ${{ steps.scan.outputs.report-dir }}/report.sarif
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hullcheck-report
+          path: ${{ steps.scan.outputs.report-dir }}

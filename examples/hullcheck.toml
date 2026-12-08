@@ -1,0 +1,18 @@
+# Copy to <repo>/.hullcheck.toml
+[scan]
+fail_on = "high"            # critical | high | medium | low | none
+recent_days = 30            # advisories younger than this are flagged "new"
+exclude = ["docs/**", "**/*.min.js"]
+# sast_rules = ["tools/my-rules.yml"]   # extra Opengrep/Semgrep rules of your own
+# skip = ["checkov"]
+# history = false           # skip the git-history secret scan
+
+# Accepted risks. Every ignore needs a reason; give it an end date so it gets re-reviewed.
+[[ignore]]
+id = "GHSA-xxxx-xxxx-xxxx"   # any id or alias (CVE, GHSA, rule id); globs allowed
+reason = "Only used at build time, input is trusted"
+until = "2027-03-31"
+
+[[ignore]]
+path = "tools/legacy/**"      # every finding under this path
+reason = "Not deployed"

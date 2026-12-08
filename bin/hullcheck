@@ -1,0 +1,13 @@
+#!/usr/bin/env sh
+# hullcheck via Docker (macOS, Linux, WSL, Git Bash).
+#   hullcheck [repo] [options]        report lands in <repo>/.hullcheck/
+set -eu
+IMAGE="${HULLCHECK_IMAGE:-ghcr.io/mathiasdierickx/hullcheck:latest}"
+TARGET="."
+case "${1:-}" in -*|"") ;; *) TARGET="$1"; shift ;; esac
+TARGET="$(cd "$TARGET" && pwd)"
+exec docker run --rm \
+  -v "$TARGET:/src" \
+  -v hullcheck-cache:/cache \
+  -e HULLCHECK_HOST_OUT="$TARGET/.hullcheck/report.html" \
+  "$IMAGE" /src "$@"
