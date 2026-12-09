@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -209,9 +210,22 @@ def _osv_fixed(vuln: dict, name: str) -> list[str]:
 # Trivy: secrets, misconfiguration, licenses (+ SBOM)
 # --------------------------------------------------------------------------- #
 
+def _looks_like_placeholder(path: Path, line: int | None) -> bool:
+    """True when the quoted values on the line are dummies such as 'AKIA0000000000000000'
+    or 'xxxxxxxx': long, but made of at most four distinct characters after a known prefix."""
+    try:
+        text = path.read_text(errors="replace").splitlines()[(line or 0) - 1]
+    except (OSError, IndexError):
+        return False
+    values = re.findall(r"[=:]\s*['\"]?([A-Za-z0-9/+=_.\-]{16,})", text)
+    return bool(values) and all(len(set(v[4:])) <= 4 for v in values)
+
+
 class Trivy(Scanner):
     name, tool = "trivy", "trivy"
     purpose = "Secrets, IaC misconfiguration (Docker, k8s, Terraform, ARM, Helm), licenses, SBOM"
+    MISCONFIG = ["azure-arm", "cloudformation", "dockerfile", "helm", "kubernetes", "terraform",
+                 "terraformplan-json", "terraformplan-snapshot", "ansible"]
 
     def run(self, ctx):
         out = ctx.raw / "trivy.json"
@@ -219,7 +233,16 @@ class Trivy(Scanner):
                 "--format", "json", "--output", str(out), str(ctx.workspace)]
         if ctx.offline:
             args.insert(2, "--skip-db-update")
-        self.exec(ctx, args)
+        self.notes = []
+        try:
+            self.exec(ctx, args)
+        except RuntimeError:
+            # Trivy's CloudFormation parser can panic on unusual templates (seen in
+            # 0.77 on IAM policies). Checkov also checks CloudFormation, so retry
+            # without it rather than lose secrets, licenses and the other IaC checks.
+            self.exec(ctx, args[:-1] + ["--misconfig-scanners", ",".join(
+                s for s in self.MISCONFIG if s != "cloudformation"), args[-1]])
+            self.notes.append("CloudFormation skipped after a Trivy crash (Checkov still covers it)")
         # Software bill of materials, handy for clients and audits.
         self.exec(ctx, ["trivy", "fs", "--quiet", "--format", "cyclonedx",
                         "--output", str(ctx.raw.parent / "sbom.cdx.json"), str(ctx.workspace)])
@@ -228,6 +251,7 @@ class Trivy(Scanner):
         for r in data.get("Results") or []:
             target = self.rel(ctx, r.get("Target", ""))
             for s in r.get("Secrets") or []:
+                placeholder = _looks_like_placeholder(ctx.workspace / target, s.get("StartLine"))
                 findings.append(Finding(
                     category="secret", rule_id=s.get("RuleID", "secret"),
                     title=s.get("Title") or s.get("RuleID", "Secret"),
@@ -235,6 +259,9 @@ class Trivy(Scanner):
                     locations=[Location(target, s.get("StartLine"), s.get("EndLine"))],
                     description=f"{s.get('Category', '')} secret in the current code: {s.get('Match', '')}"[:500],
                 ))
+                if placeholder:
+                    findings[-1].severity = "info"
+                    findings[-1].title += " (looks like a placeholder value)"
             for m in r.get("Misconfigurations") or []:
                 if m.get("Status") == "PASS":
                     continue
@@ -469,6 +496,8 @@ def run_one(cls, ctx: Context) -> Result:
         res.detail = f"{len(res.findings)} finding(s)"
         if getattr(s, "warnings", None):
             res.detail += f"; skipped unparsable rule(s): {', '.join(s.warnings)}"
+        if getattr(s, "notes", None):
+            res.detail += "; " + "; ".join(s.notes)
     except Exception as e:  # one broken tool must not sink the whole scan
         res.status, res.detail = "error", str(e)[:1500]
     res.seconds = round(time.time() - t0, 1)

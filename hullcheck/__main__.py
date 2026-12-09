@@ -181,6 +181,7 @@ def main(argv=None) -> int:
         intel_info = intel.enrich(findings, recent_days, log)
     findings = triage.dedupe(findings)
     triage.apply_ignores(findings, cfg.get("ignore", []), log)
+    findings = triage.group_repeats(findings)
     triage.prioritise(findings)
     counts = triage.counts(findings)
 

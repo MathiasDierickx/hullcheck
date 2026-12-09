@@ -87,6 +87,26 @@ def dedupe(findings: list[Finding]) -> list[Finding]:
     return merged
 
 
+def group_repeats(findings: list[Finding]) -> list[Finding]:
+    """One IaC rule broken on many resources (e.g. 'Lambda not in a VPC' on 138
+    functions) becomes one finding with all locations, split by production vs not,
+    so the count reflects decisions to make rather than resources."""
+    out: list[Finding] = []
+    groups: dict[tuple, Finding] = {}
+    for f in findings:
+        if f.category != "iac" or not f.locations:
+            out.append(f)
+            continue
+        prod = not is_non_production(f.locations[0].path)
+        key = (f.rule_id, tuple(f.sources), prod, bool(f.ignored))
+        if key in groups:
+            _merge_into(groups[key], f)
+            continue
+        groups[key] = f
+        out.append(f)
+    return out
+
+
 def apply_ignores(findings: list[Finding], rules: list[dict], log) -> None:
     today = date.today().isoformat()
     for rule in rules:
