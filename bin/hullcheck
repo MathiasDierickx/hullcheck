@@ -11,7 +11,7 @@ TARGET="$(cd "$TARGET" && pwd)"
 if [ -z "${GITHUB_TOKEN:-}" ] && command -v gh >/dev/null 2>&1; then
   GITHUB_TOKEN="$(gh auth token 2>/dev/null || true)"; export GITHUB_TOKEN
 fi
-exec docker run --rm \
+exec docker run --rm --pull always \
   -v "$TARGET:/src" \
   -v hullcheck-cache:/cache \
   -e HULLCHECK_HOST_OUT="$TARGET/.hullcheck/report.html" \

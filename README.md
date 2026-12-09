@@ -13,11 +13,12 @@ docker run --rm -v "$PWD:/src" -v hullcheck-cache:/cache ghcr.io/mathiasdierickx
 That's it. Open `.hullcheck/report.html`.
 
 Works with Docker on macOS, Linux and Windows, and in any CI that runs containers.
-On Windows PowerShell use `${PWD}` instead of `$PWD`.
+On Windows PowerShell use `${PWD}` instead of `$PWD`. The first run downloads the image
+(about 1.8 GB) and the vulnerability databases; later runs reuse them and take a few minutes.
 
 ```
-hullcheck · my-app · 41 open findings (29 in production code)
-  2 critical   9 high   18 medium   10 low   2 info
+hullcheck · my-app · 23 findings to act on, 14 decisions (an upgrade fixes all advisories of a package at once)
+  1 critical   6 high   12 medium   4 low   0 info
   3 disclosed in the last 30 days
 
 Fix first:
@@ -29,8 +30,25 @@ Fix first:
            Dockerfile  (+1 more)
   ...
 
+(+61 likely noise hidden: dev-only packages, test code, low-impact advice; see the report or use --all)
+
 Full report: ./.hullcheck/report.html
 ```
+
+### Shorter: the wrapper
+
+The wrappers run the same image, pull updates, and pass your `gh` login for GitHub's
+higher API rate limit:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MathiasDierickx/hullcheck/main/bin/hullcheck -o ~/.local/bin/hullcheck
+chmod +x ~/.local/bin/hullcheck
+hullcheck                      # scan the current repository
+hullcheck ../other-repo --fail-on high
+```
+
+PowerShell: [bin/hullcheck.ps1](bin/hullcheck.ps1). Using `docker run` directly, update with
+`docker pull ghcr.io/mathiasdierickx/hullcheck` and add `-e GITHUB_TOKEN` to pass a token.
 
 ## What it checks
 
@@ -104,14 +122,14 @@ How the noise is cut:
 ## Options
 
 ```sh
-hullcheck [repo] [--fail-on high] [--fail-on-production-only] [--offline] [--no-history]
+hullcheck [repo] [--fail-on high] [--fail-on-production-only] [--all] [--offline] [--no-history]
           [--only grype,trivy] [--skip checkov] [--exclude 'docs/**'] [--sast-rules my-rules.yml]
           [--recent-days 14] [--out DIR] [--quiet]
           [--domain example.com ...] [--domain-only] [--no-subdomains] [--max-hosts 25] [--no-tls]
 ```
 
-Exit code is `1` when `--fail-on` is set and an open finding reaches that severity.
-The `bin/hullcheck` (sh) and `bin/hullcheck.ps1` (PowerShell) wrappers save typing the docker command.
+Exit code is `1` when `--fail-on` is set and an open finding (not counting likely noise)
+reaches that severity. `--all` also shows and counts likely noise.
 
 ### Optional `.hullcheck.toml`
 
@@ -186,7 +204,6 @@ Your code never does. What hullcheck does send:
 - **Repository names** of your dependencies to api.github.com, to read advisories maintainers
   published that are not in the public databases yet. The wrappers pass your `gh` login token
   (or `GITHUB_TOKEN`) for a higher rate limit; it goes only to GitHub.
-
 - **Product names and versions** of runtimes and frameworks to endoflife.date.
 - With `--domain`: the domain to passive subdomain sources (subfinder), and ordinary HTTP,
   DNS and TLS requests to the hosts themselves.
@@ -197,7 +214,9 @@ Your code never does. What hullcheck does send:
 
 - SAST covers the languages above; there are no bundled SAST rules for Rust, PHP or Ruby yet
   (their dependencies, secrets and IaC are covered).
-- Findings are not checked for reachability: a vulnerable function may never be called by your code.
+- The scanner itself does not check reachability: a vulnerable function may never be called by
+  your code. The [Claude Code triage](#triage-with-claude-code) does that per finding.
+- The domain scan is passive and non-intrusive; it is no substitute for a penetration test.
 - .NET transitive dependencies are only seen with a lockfile
   (`<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>`) or after a build (`*.deps.json`).
 - Secret detection is pattern-based: expect some false positives, and treat every true one as
@@ -206,7 +225,8 @@ Your code never does. What hullcheck does send:
 ## Licensing
 
 hullcheck is Apache-2.0. The image bundles only tools and rules whose licenses allow
-commercial use, including paid consulting: Apache-2.0, MIT, LGPL. See
+commercial use, including paid consulting: Apache-2.0, MIT, LGPL, and GPL-2.0 for testssl.sh,
+which runs as a separate, unmodified program. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for every component and what was left out
 on purpose, and why.
 

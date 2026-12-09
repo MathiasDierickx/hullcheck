@@ -9,6 +9,6 @@ $Full = (Resolve-Path $Target).Path
 if (-not $env:GITHUB_TOKEN -and (Get-Command gh -ErrorAction SilentlyContinue)) {
   $env:GITHUB_TOKEN = (gh auth token 2>$null)
 }
-docker run --rm -v "${Full}:/src" -v hullcheck-cache:/cache `
+docker run --rm --pull always -v "${Full}:/src" -v hullcheck-cache:/cache `
   -e "HULLCHECK_HOST_OUT=$Full\.hullcheck\report.html" -e GITHUB_TOKEN $Image /src @Rest
 exit $LASTEXITCODE

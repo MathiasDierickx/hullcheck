@@ -17,5 +17,5 @@ reason = "Short-lived CLI container, no healthcheck"
 
 [[ignore]]
 id = "python_urlopen_rule-urllib-urlopen"
-path = "hullcheck/intel.py"
-reason = "Fixed https endpoints (CISA, FIRST, OSV); only advisory ids are appended"
+path = "hullcheck/*.py"
+reason = "Fixed https API endpoints (CISA, FIRST, OSV, deps.dev, GitHub, endoflife.date, registries); only ids and package names are appended"

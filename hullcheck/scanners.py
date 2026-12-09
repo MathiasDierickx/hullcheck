@@ -269,7 +269,7 @@ def _osv_fixed(vuln: dict, name: str) -> list[str]:
 # --------------------------------------------------------------------------- #
 
 def _looks_like_placeholder(path: Path, line: int | None) -> bool:
-    """True when the quoted values on the line are dummies such as 'AKIA0000000000000000'
+    """True when the quoted values on the line are dummies such as 'AKIA' + 16 x 'X'
     or 'xxxxxxxx': long, but made of at most four distinct characters after a known prefix."""
     try:
         text = path.read_text(errors="replace").splitlines()[(line or 0) - 1]
