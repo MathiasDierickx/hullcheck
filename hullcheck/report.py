@@ -118,7 +118,10 @@ def markdown(meta: dict, findings: list[Finding], top: int = 25) -> str:
 
 # --------------------------------------------------------------------------- #
 def html_report(data: dict) -> str:
-    payload = json.dumps(data, default=str).replace("</", "<\\/")
+    # Escape <, > and & so advisory text such as "<!--" or "<script>" cannot change
+    # how the browser parses the surrounding <script> element.
+    payload = (json.dumps(data, default=str)
+               .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
     title = html.escape(f"hullcheck · {data['target']['name']}")
     return TEMPLATE.replace("__TITLE__", title).replace("__DATA__", payload)
 
