@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import intel, report, scanners, triage, workspace
+from . import intel, report, repoadvisories, scanners, triage, workspace
 from .model import SEVERITY_RANK, SEVERITIES
 
 VERSION = "0.1.0"
@@ -175,10 +175,23 @@ def main(argv=None) -> int:
         workspace.cleanup(ws, temp)
 
     findings = [f for r in results for f in r.findings]
+    repo_info = None
+    osv_ok = any(r.name == "osv-scanner" and r.status == "ok" for r in results)
+    if osv_ok and not a.offline:
+        t1 = time.time()
+        extra, repo_info = repoadvisories.scan(raw / "osv-scanner.json", findings,
+                                               lambda p: scanners.Scanner.rel(None, ctx, p), log)
+        findings += extra
+        log(f"{'maintainer advisories':12} {len(extra)} not yet in the public databases "
+            f"({repo_info['repos_checked']}/{repo_info['repos']} repositories, {round(time.time() - t1)}s)")
+    for f in findings:
+        for loc in f.locations:
+            loc.path = workspace.PATH_ALIASES.get(loc.path, loc.path)
     raw_count = len(findings)
     intel_info = {"kev_catalog": None, "kev_count": 0}
     if not a.offline:
         intel_info = intel.enrich(findings, recent_days, log)
+    intel_info["maintainer_advisories"] = repo_info
     findings = triage.dedupe(findings)
     triage.apply_ignores(findings, cfg.get("ignore", []), log)
     findings = triage.group_repeats(findings)

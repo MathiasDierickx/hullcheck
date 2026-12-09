@@ -6,8 +6,14 @@ IMAGE="${HULLCHECK_IMAGE:-ghcr.io/mathiasdierickx/hullcheck:latest}"
 TARGET="."
 case "${1:-}" in -*|"") ;; *) TARGET="$1"; shift ;; esac
 TARGET="$(cd "$TARGET" && pwd)"
+# A GitHub token raises the rate limit for maintainer advisories (60 -> 5000 an hour).
+# It is only sent to api.github.com. Uses the GitHub CLI login when present.
+if [ -z "${GITHUB_TOKEN:-}" ] && command -v gh >/dev/null 2>&1; then
+  GITHUB_TOKEN="$(gh auth token 2>/dev/null || true)"; export GITHUB_TOKEN
+fi
 exec docker run --rm \
   -v "$TARGET:/src" \
   -v hullcheck-cache:/cache \
   -e HULLCHECK_HOST_OUT="$TARGET/.hullcheck/report.html" \
+  -e GITHUB_TOKEN \
   "$IMAGE" /src "$@"

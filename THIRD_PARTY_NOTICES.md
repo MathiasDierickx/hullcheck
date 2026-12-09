@@ -42,3 +42,4 @@ Not bundled; downloaded fresh on every scan.
 | CISA Known Exploited Vulnerabilities catalog | Public domain (CC0) |
 | EPSS scores | FIRST.org: free to use, please cite "EPSS, FIRST.org" |
 | OpenSSF malicious packages (through OSV.dev) | Apache-2.0 |
+| Dependency license data from deps.dev (through OSV-Scanner) | Google Open Source Insights, CC-BY-4.0 |

@@ -88,7 +88,34 @@ def prepare(target: Path, exclude: list[str]) -> tuple[Path, bool, int]:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         count += 1
+    expose_gradle_locks(ws)
     return ws, True, count
+
+
+# Copies made only so scanners recognise a file, mapped back to the real path.
+PATH_ALIASES: dict[str, str] = {}
+GRADLE_LOCK_MARK = "Gradle generated file for dependency locking"
+
+
+def expose_gradle_locks(ws: Path) -> None:
+    """Older Gradle setups keep locks as gradle/dependency-locks/<module>.lockfile.
+    Scanners only recognise files named gradle.lockfile, so a Java/Kotlin backend
+    would otherwise show no dependencies at all: add a copy under that name."""
+    for lock in ws.rglob("*.lockfile"):
+        if lock.name == "gradle.lockfile" or not lock.is_file():
+            continue
+        try:
+            head = lock.read_text(errors="replace")[:300]
+        except OSError:
+            continue
+        if GRADLE_LOCK_MARK not in head:
+            continue
+        alias = lock.parent / lock.stem / "gradle.lockfile"
+        if alias.exists():
+            continue
+        alias.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(lock, alias)
+        PATH_ALIASES[alias.relative_to(ws).as_posix()] = lock.relative_to(ws).as_posix()
 
 
 def cleanup(ws: Path, temporary: bool) -> None:

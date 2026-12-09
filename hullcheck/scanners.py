@@ -156,8 +156,18 @@ class OsvScanner(Scanner):
     def run(self, ctx):
         out = ctx.raw / "osv-scanner.json"
         # exit 1 = vulnerabilities found, 128 = no packages found
-        self.exec(ctx, ["osv-scanner", "scan", "source", "-r", "--allow-no-lockfiles",
-                        "--format", "json", "--output-file", str(out), str(ctx.workspace)], ok_codes=(0, 1, 128))
+        args = ["osv-scanner", "scan", "source", "-r", "--allow-no-lockfiles",
+                "--licenses=" + ",".join(LICENSE_ALLOW), "--all-packages",
+                "--format", "json", "--output-file", str(out), str(ctx.workspace)]
+        self.notes = []
+        try:
+            self.exec(ctx, args, ok_codes=(0, 1, 128))
+        except RuntimeError:
+            # A manifest whose transitive dependencies cannot be resolved (e.g. a
+            # requirements.txt with conflicting pins) aborts the whole scan: retry
+            # with only the versions written in the manifests and lockfiles.
+            self.exec(ctx, args[:3] + ["--no-resolve"] + args[3:], ok_codes=(0, 1, 128))
+            self.notes.append("transitive resolution failed, scanned declared versions only")
         if not out.exists() or not out.read_text().strip():
             return []
         data = json.loads(out.read_text())
@@ -166,6 +176,9 @@ class OsvScanner(Scanner):
             path = self.rel(ctx, res.get("source", {}).get("path", ""))
             for p in res.get("packages") or []:
                 pkg = p["package"]
+                lic = _license_finding(p, path)
+                if lic:
+                    findings.append(lic)
                 vulns = {v["id"]: v for v in p.get("vulnerabilities") or []}
                 for grp in p.get("groups") or []:
                     ids = grp.get("ids") or []
@@ -194,6 +207,44 @@ class OsvScanner(Scanner):
                         cwe=(primary.get("database_specific") or {}).get("cwe_ids") or [],
                     ))
         return findings
+
+
+# Licenses that need no review when a dependency is used in an application.
+# Weak copyleft (LGPL, MPL, EPL) is fine for dependencies that are not modified.
+LICENSE_ALLOW = [
+    "MIT", "MIT-0", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "BSD-1-Clause",
+    "CC0-1.0", "Unlicense", "BlueOak-1.0.0", "Python-2.0", "PSF-2.0", "Zlib", "WTFPL",
+    "CC-BY-3.0", "CC-BY-4.0", "BSL-1.0", "OFL-1.1", "Artistic-2.0", "X11", "UPL-1.0", "Unicode-DFS-2016",
+    "Unicode-3.0", "MPL-2.0", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only",
+    "LGPL-3.0-or-later", "EPL-1.0", "EPL-2.0", "CDDL-1.0", "CDDL-1.1", "W3C", "Ruby",
+]
+STRONG_COPYLEFT = ("GPL", "AGPL", "SSPL", "EUPL", "OSL", "CPAL", "RPL", "Sleepycat")
+
+
+def _license_finding(p: dict, path: str) -> Finding | None:
+    """A dependency whose license is not in LICENSE_ALLOW (data from deps.dev).
+    Unknown licenses are skipped: deps.dev lacks data for many scoped npm packages."""
+    bad = [v for v in p.get("license_violations") or [] if v.upper() not in ("UNKNOWN", "")]
+    if not bad:
+        return None
+    pkg = p["package"]
+    text = " AND ".join(bad)
+    if any(x in text for x in ("non-standard", "LicenseRef", "Commercial", "BUSL", "Elastic", "Commons-Clause")):
+        sev, why = "high", "non-standard or commercial license: check whether your use needs a paid license"
+    elif any(x in text and "LGPL" not in text for x in STRONG_COPYLEFT):
+        sev, why = "high", "strong copyleft: distributing or offering this as a service may oblige you to publish your source"
+    elif "NC" in text or "Hippocratic" in text or "JSON" in text:
+        sev, why = "medium", "license restricts fields of use (not open source by the OSI definition)"
+    else:
+        sev, why = "low", "license outside the default allow list: check that it fits"
+    return Finding(
+        category="license", rule_id=f"license:{text}",
+        title=f"{text} license in {pkg['name']} {pkg.get('version', '')}",
+        severity=sev, sources=["osv-scanner"], locations=[Location(path)],
+        description=f"{why}. License data from deps.dev.",
+        package=pkg["name"], version=pkg.get("version"),
+        ecosystem=purl_type(pkg.get("purl"), pkg.get("ecosystem")),
+    )
 
 
 def _osv_fixed(vuln: dict, name: str) -> list[str]:

@@ -66,6 +66,7 @@ COPY --from=osv /osv-scanner /usr/local/bin/osv-scanner
 COPY --from=gitleaks /usr/bin/gitleaks /usr/local/bin/gitleaks
 COPY --from=sast /opengrep /usr/local/bin/opengrep
 COPY --from=sast /rules /opt/hullcheck-rules
+COPY rules/ /opt/hullcheck-rules/hullcheck/
 
 COPY hullcheck /opt/hullcheck/hullcheck
 COPY LICENSE THIRD_PARTY_NOTICES.md /opt/hullcheck/

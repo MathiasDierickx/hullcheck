@@ -26,6 +26,7 @@ runs:
         IMAGE: ${{ inputs.image }}
         FAIL_ON: ${{ inputs.fail-on }}
         EXTRA_ARGS: ${{ inputs.args }}
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         out="$RUNNER_TEMP/hullcheck"; mkdir -p "$out"
@@ -33,7 +34,7 @@ runs:
         rc=0
         # shellcheck disable=SC2086
         docker run --rm -v "$GITHUB_WORKSPACE:/src" -v "$out:/out" \
-          -e HULLCHECK_NAME="${GITHUB_REPOSITORY#*/}" -e GITHUB_STEP_SUMMARY=/out/step-summary.md \
+          -e HULLCHECK_NAME="${GITHUB_REPOSITORY#*/}" -e GITHUB_STEP_SUMMARY=/out/step-summary.md -e GITHUB_TOKEN \
           "$IMAGE" /src --out /out --fail-on "$FAIL_ON" $EXTRA_ARGS || rc=$?
         cat "$out/step-summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
         exit $rc

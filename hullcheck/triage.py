@@ -49,7 +49,7 @@ def dedupe(findings: list[Finding]) -> list[Finding]:
     for f in findings:
         # identical rule at the identical spot (e.g. zizmor: one per expression on a line)
         if f.locations and f.category not in ("dependency", "malware"):
-            ek = (f.rule_id, f.locations[0].path, f.locations[0].line)
+            ek = (f.rule_id, f.locations[0].path, f.locations[0].line, f.package, f.version)
             if ek in exact:
                 _merge_into(exact[ek], f)
                 continue
@@ -88,13 +88,13 @@ def dedupe(findings: list[Finding]) -> list[Finding]:
 
 
 def group_repeats(findings: list[Finding]) -> list[Finding]:
-    """One IaC rule broken on many resources (e.g. 'Lambda not in a VPC' on 138
-    functions) becomes one finding with all locations, split by production vs not,
+    """One IaC or code rule broken in many places (e.g. 'Lambda not in a VPC' on 138
+    functions, or 600 Python asserts) becomes one finding with all locations, split by production vs not,
     so the count reflects decisions to make rather than resources."""
     out: list[Finding] = []
     groups: dict[tuple, Finding] = {}
     for f in findings:
-        if f.category != "iac" or not f.locations:
+        if f.category not in ("iac", "code") or not f.locations:
             out.append(f)
             continue
         prod = not is_non_production(f.locations[0].path)

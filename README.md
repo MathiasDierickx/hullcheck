@@ -39,13 +39,14 @@ Full report: ./.hullcheck/report.html
 | Vulnerable dependencies | npm, pnpm, yarn, NuGet (also `.csproj` without lockfile), Maven, Gradle, pip, Poetry, uv, Pipenv, Go, Cargo, Composer, RubyGems, Pub, Swift, Conan, … | Grype + OSV-Scanner |
 | Actively exploited and likely-exploited | CISA Known Exploited Vulnerabilities, FIRST EPSS score per CVE | Grype + live feeds |
 | Newly disclosed | Advisories published in the last 30 days are flagged `new` | OSV.dev |
+| Not yet public in databases | Advisories maintainers published on their GitHub repo that GitHub has not reviewed yet, so OSV, Grype and Trivy miss them (often for weeks) | GitHub API + deps.dev |
 | Malicious packages | Typosquats and hijacked packages (OpenSSF malicious-packages feed) | OSV-Scanner |
 | Secrets in code | API keys, tokens, private keys, connection strings | Trivy |
 | Secrets in git history | Everything ever committed, even if deleted since | Gitleaks |
-| Code issues (SAST) | Injection, deserialization, crypto, XSS, SSRF, path traversal… in C, C#, Go, Java, JavaScript/TypeScript, Kotlin, Python, Scala, Swift | Opengrep + GitLab SAST rules |
+| Code issues (SAST) | Injection, deserialization, crypto, XSS, SSRF, path traversal… in C, C#, Go, Java, JavaScript/TypeScript, Kotlin, Python, Scala, Swift | Opengrep + GitLab SAST rules + hullcheck's own rules |
 | Infrastructure as code | Terraform, Bicep, ARM, CloudFormation, Kubernetes, Helm, Dockerfiles | Trivy + Checkov |
 | CI/CD pipelines | GitHub Actions injection, over-broad permissions, unpinned actions; Azure Pipelines, GitLab CI | zizmor + Checkov |
-| Licenses | Forbidden and restricted licenses in dependencies | Trivy |
+| Licenses | Commercial, non-standard, strong-copyleft and field-of-use licenses in dependencies (e.g. ApexCharts 4+, Hippocratic) | OSV-Scanner + deps.dev, Trivy |
 | SBOM | CycloneDX bill of materials | Trivy |
 
 Stack detection is automatic: each engine finds the manifests, lockfiles and source
@@ -126,9 +127,12 @@ Full examples (pinned actions, daily schedule): [GitHub](examples/github-workflo
 Your code never does. What hullcheck does send:
 
 - **Downloads** of vulnerability databases (Grype, Trivy), the CISA KEV catalog and EPSS scores.
-- **Package names and versions** to the OSV.dev API (OSV-Scanner). If your private package
-  names are sensitive, use `--skip osv-scanner` or `--offline`.
+- **Package names and versions** to the OSV.dev and deps.dev APIs (OSV-Scanner: vulnerabilities
+  and licenses). If your private package names are sensitive, use `--skip osv-scanner` or `--offline`.
 - **Advisory ids** (CVE/GHSA) to OSV.dev and FIRST, to look up dates and exploit scores.
+- **Repository names** of your dependencies to api.github.com, to read advisories maintainers
+  published that are not in the public databases yet. The wrappers pass your `gh` login token
+  (or `GITHUB_TOKEN`) for a higher rate limit; it goes only to GitHub.
 
 `--offline` uses only cached databases and sends nothing.
 

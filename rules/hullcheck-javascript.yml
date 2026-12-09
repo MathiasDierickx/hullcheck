@@ -1,0 +1,50 @@
+# hullcheck's own Opengrep rules (Apache-2.0), for gaps in the bundled GitLab rules.
+rules:
+  - id: hullcheck_express_rule-no-helmet
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      This Express app does not use helmet(), so responses lack security headers such as
+      Content-Security-Policy, X-Content-Type-Options and Strict-Transport-Security.
+      Add app.use(helmet()) or set these headers yourself.
+    metadata:
+      category: security
+      shortDescription: Express app does not set security headers (no helmet)
+      cwe: ["CWE-693: Protection Mechanism Failure"]
+    patterns:
+      - pattern-either:
+          - pattern: $APP = express()
+          - pattern: $APP = express.default()
+      - pattern-not-inside: |
+          $APP = express(...)
+          ...
+          $APP.use(..., helmet(...), ...)
+      - pattern-not-inside: |
+          $APP = express(...)
+          ...
+          $APP.use(..., helmet, ...)
+      - pattern-not-inside: |
+          $APP = express(...)
+          ...
+          $APP.use(..., $H.contentSecurityPolicy(...), ...)
+
+  - id: hullcheck_handlebars_rule-compile-non-literal
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A Handlebars template is compiled from a variable. If that text can come from users,
+      they can inject template expressions (server-side template injection), and with
+      noEscape also HTML. Compile only trusted templates.
+    metadata:
+      category: security
+      shortDescription: Handlebars template compiled from a non-literal value
+      cwe: ["CWE-1336: Improper Neutralization of Special Elements Used in a Template Engine"]
+    patterns:
+      - pattern-either:
+          - pattern: $HB.compile($T, ...)
+          - pattern: $HB.precompile($T, ...)
+      - metavariable-regex:
+          metavariable: $HB
+          regex: (?i)^(handlebars|hbs|hb|handlebarsinstance)$
+      - pattern-not: $HB.compile("...", ...)
+      - pattern-not: $HB.precompile("...", ...)
