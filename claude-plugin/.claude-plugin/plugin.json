@@ -1,0 +1,8 @@
+{
+  "name": "hullcheck",
+  "version": "0.1.0",
+  "description": "Triage hullcheck security findings with Claude: reachability, false positives, fix plan.",
+  "author": { "name": "Mathias Dierickx" },
+  "homepage": "https://github.com/MathiasDierickx/hullcheck",
+  "license": "Apache-2.0"
+}

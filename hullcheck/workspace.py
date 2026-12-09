@@ -20,6 +20,7 @@ NON_PRODUCTION_PARTS = {
     "testdata", "mocks", "__mocks__", "example", "examples", "sample", "samples", "demo", "demos",
     "docs", "doc", "documentation", "benchmark", "benchmarks", "bench", ".agents", ".claude",
     ".devcontainer", "playground", "storybook", ".storybook", "scripts",
+    "testevents", "test-events", "test_events", "test-data", "test_data", "notebooks", "poc", "seed", "seeds",
 }
 NON_PRODUCTION_SUFFIXES = ("tests", ".tests", ".unittests", ".integrationtests", ".specs", ".test")
 
@@ -30,6 +31,8 @@ def is_non_production(path: str) -> bool:
         if p in NON_PRODUCTION_PARTS or p.endswith(NON_PRODUCTION_SUFFIXES):
             return True
     name = Path(path).name.lower()
+    if name.endswith((".http", ".rest", ".ipynb")) or name.startswith("requirements-dev"):
+        return True
     return any(t in name for t in (".test.", ".spec.", "_test.", "test_")) and not name.endswith(".json")
 
 

@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import domains, eol, intel, report, repoadvisories, scanners, triage, workspace
+from . import domains, eol, scope, intel, report, repoadvisories, scanners, triage, workspace
 from .model import SEVERITY_RANK, SEVERITIES
 
 VERSION = "0.1.0"
@@ -72,8 +72,8 @@ def print_summary(meta: dict, findings, files: dict) -> None:
     color = {"critical": "\033[1;31m", "high": "\033[31m", "medium": "\033[33m", "low": "\033[34m", "info": "\033[2m"}
     paint = (lambda s, t: f"{color[s]}{t}\033[0m") if tty else (lambda s, t: t)
     print()
-    print(f"hullcheck · {meta['target']['name']} · {c['total']} open findings "
-          f"({c['production']} in production code)")
+    print(f"hullcheck · {meta['target']['name']} · {c['total']} findings to act on, "
+          f"{c['actions']} decisions (an upgrade fixes all advisories of a package at once)")
     print("  " + "   ".join(paint(s, f"{c['by_severity'][s]} {s}") for s in SEVERITIES))
     extras = [f"{c['kev']} known exploited" if c["kev"] else "", f"{c['malware']} malicious packages" if c["malware"] else "",
               f"{c['recent']} disclosed in the last {meta['settings']['recent_days']} days" if c["recent"] else ""]
@@ -82,14 +82,14 @@ def print_summary(meta: dict, findings, files: dict) -> None:
     # Fix first: one line per package upgrade, plus the most urgent other findings.
     items = []
     for p in meta.get("upgrade_plan", []):
-        if p["production"]:
+        if p["production"] and not p["dev_only"]:
             fix = f"upgrade to {p['upgrade_to']}" if p["upgrade_to"] else "no fixed version yet"
             items.append((p["priority"], p["worst"],
                           f"{p['package']} {p['version']}: {p['fixes'] + p['unfixed']} advisories, {fix}"
                           + (" [KNOWN EXPLOITED]" if p["kev"] else ""), p["locations"][0] if p["locations"] else ""))
     grouped: dict[tuple, list] = {}
     for f in findings:
-        if f.ignored or not f.production or f.category == "dependency":
+        if f.ignored or f.noise or f.category == "dependency":
             continue
         grouped.setdefault((f.severity, f.title), []).append(f)
     for (sev, title), fs in grouped.items():
@@ -103,8 +103,9 @@ def print_summary(meta: dict, findings, files: dict) -> None:
         print("\nFix first:")
         for _, sev, title, loc in items[:10]:
             print(f"  {paint(sev, f'{sev:8}')} {title[:90]}\n           {loc}")
-    if c["total"] > c["production"]:
-        print(f"\n(+{c['total'] - c['production']} findings in tests, examples, docs and tooling)")
+    if c["noise"]:
+        print(f"\n(+{c['noise']} likely noise hidden: dev-only packages, test code, low-impact advice; "
+              f"see the report or use --all)")
     shown = os.environ.get("HULLCHECK_HOST_OUT") or files["report.html"]
     target = Path(meta["target"]["path"])
     if not os.environ.get("HULLCHECK_HOST_OUT") and Path(shown).is_relative_to(target):
@@ -121,6 +122,8 @@ def main(argv=None) -> int:
     ap.add_argument("--config", help="config file (default: <target>/.hullcheck.toml)")
     ap.add_argument("--fail-on", choices=[*SEVERITIES, "none"], help="exit 1 when an open finding is at least this severe")
     ap.add_argument("--fail-on-production-only", action="store_true", help="only production findings count for --fail-on")
+    ap.add_argument("--all", action="store_true",
+                    help="show and count likely noise too (dev-only packages, test code, low-impact advice)")
     ap.add_argument("--recent-days", type=int, help="advisories newer than this are flagged 'new' (default 30)")
     ap.add_argument("--only", help="comma-separated scanners to run")
     ap.add_argument("--skip", help="comma-separated scanners to skip")
@@ -185,6 +188,7 @@ def main(argv=None) -> int:
                 log(f"{r.name:12} {r.status:7} {r.seconds:>6}s  {r.detail[:200]}")
         # Steps that need the scanners' output and the workspace.
         post_findings, repo_info = [], None
+        dev = scope.dev_only(ws, log) if repo_scan else set()
         rel = lambda p: scanners.Scanner.rel(None, ctx, p)  # noqa: E731
         osv_json = raw / "osv-scanner.json"
         osv_ok = any(r.name == "osv-scanner" and r.status == "ok" for r in results)
@@ -223,7 +227,11 @@ def main(argv=None) -> int:
     findings = triage.dedupe(findings)
     triage.apply_ignores(findings, cfg.get("ignore", []), log)
     findings = triage.group_repeats(findings)
+    triage.mark_dev_only(findings, {(workspace.PATH_ALIASES.get(p, p), n, v) for p, n, v in dev})
     triage.prioritise(findings)
+    if a.all:
+        for f in findings:
+            f.noise = None
     counts = triage.counts(findings)
 
     meta = {
@@ -252,7 +260,7 @@ def main(argv=None) -> int:
             fh.write(Path(files["summary.md"]).read_text())
 
     sev = " ".join(f"{counts['by_severity'][s]} {s}" for s in SEVERITIES)
-    log(f"{counts['total']} findings ({raw_count} raw before merging): {sev}; "
+    log(f"{counts['total']} findings to act on, {counts['noise']} likely noise ({raw_count} raw before merging): {sev}; "
         f"KEV {counts['kev']}, malware {counts['malware']}, new {counts['recent']}, ignored {counts['ignored']}")
 
     failed_tools = [r.name for r in results if r.status == "error"]
@@ -260,7 +268,7 @@ def main(argv=None) -> int:
         log(f"WARNING: these scanners failed, coverage is incomplete: {', '.join(failed_tools)}")
     if fail_on != "none":
         limit = SEVERITY_RANK[fail_on]
-        blocking = [f for f in findings if not f.ignored and SEVERITY_RANK[f.severity] >= limit
+        blocking = [f for f in findings if not f.ignored and not f.noise and SEVERITY_RANK[f.severity] >= limit
                     and (f.production or not a.fail_on_production_only)]
         if blocking:
             log(f"FAIL: {len(blocking)} open finding(s) at or above '{fail_on}'")

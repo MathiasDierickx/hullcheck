@@ -70,6 +70,9 @@ RUN set -eux; \
     rm -rf /tmp/testssl.tgz /opt/testssl/bin/*.Darwin* /opt/testssl/doc /opt/testssl/t; \
     ln -s /opt/testssl/testssl.sh /usr/local/bin/testssl.sh
 
+# PyYAML (MIT) for reading pnpm lockfiles in hullcheck itself.
+RUN pip install --no-cache-dir pyyaml==6.0.3
+
 # Python tools in their own virtualenvs so their dependency pins never clash.
 RUN set -eux; \
     for spec in "checkov==${CHECKOV_VERSION}" "zizmor==${ZIZMOR_VERSION}" "checkdmarc==${CHECKDMARC_VERSION}"; do \

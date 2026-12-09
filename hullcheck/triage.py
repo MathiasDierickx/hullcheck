@@ -48,13 +48,13 @@ def dedupe(findings: list[Finding]) -> list[Finding]:
     exact: dict[tuple, Finding] = {}
     for f in findings:
         # identical rule at the identical spot (e.g. zizmor: one per expression on a line)
-        if f.locations and f.category not in ("dependency", "malware"):
+        if f.locations and f.category not in ("dependency", "malware", "license"):
             ek = (f.rule_id, f.locations[0].path, f.locations[0].line, f.package, f.version)
             if ek in exact:
                 _merge_into(exact[ek], f)
                 continue
             exact[ek] = f
-        if f.category in ("dependency", "malware") and f.package:
+        if f.category in ("dependency", "malware", "license") and f.package:
             key = (f.ecosystem, f.package.lower(), f.version)
             bucket = by_pkg.setdefault(key, [])
             match = next((g for g in bucket if g.ids & f.ids), None)
@@ -94,7 +94,7 @@ def group_repeats(findings: list[Finding]) -> list[Finding]:
     out: list[Finding] = []
     groups: dict[tuple, Finding] = {}
     for f in findings:
-        if f.category not in ("iac", "code") or not f.locations:
+        if f.category not in ("iac", "code", "ci") or not f.locations:
             out.append(f)
             continue
         prod = not is_non_production(f.locations[0].path)
@@ -124,8 +124,38 @@ def apply_ignores(findings: list[Finding], rules: list[dict], log) -> None:
                 continue
             if not rid and not pat:
                 continue
-            f.ignored = r.get("reason") or "ignored by .hullcheck.toml"
+            f.ignored = (r.get("reason") or "ignored by .hullcheck.toml") + (f" ({r['by']})" if r.get("by") else "")
             break
+
+
+def mark_dev_only(findings: list[Finding], dev: set[tuple[str, str, str]]) -> None:
+    """A package finding is dev-only when, in every lockfile it was found in, the
+    package is only pulled in by development or test dependencies."""
+    for f in findings:
+        if f.category in ("dependency", "license") and f.package and f.locations:
+            f.dev_only = all((l.path, f.package.lower(), f.version) in dev for l in f.locations)
+
+
+def classify_noise(findings: list[Finding]) -> None:
+    """Findings that are rarely worth anyone's time get a reason and are hidden by
+    default (the report can show them; --all treats them as normal findings).
+    Malware, known-exploited vulnerabilities and secrets in current code never count as noise."""
+    for f in findings:
+        f.noise = None
+        if f.ignored or f.category == "malware" or f.kev:
+            continue
+        if f.category == "secret" and f.production and any(l.commit is None for l in f.locations):
+            continue
+        if f.dev_only:
+            f.noise = "only used by development or test tooling, not shipped"
+        elif not f.production:
+            f.noise = "only in tests, examples, docs or tooling"
+        elif f.severity == "info":
+            f.noise = "informational"
+        elif f.category == "dependency" and f.severity == "low" and (f.epss or 0) < 0.01:
+            f.noise = "low severity and no sign of exploitation (EPSS < 1%)"
+        elif f.category in ("ci", "iac", "license") and f.severity == "low":
+            f.noise = "low-impact hardening or compliance advice"
 
 
 def prioritise(findings: list[Finding]) -> None:
@@ -149,17 +179,25 @@ def prioritise(findings: list[Finding]) -> None:
             p += 5  # still in the current code
         if f.category == "dependency" and not f.fix:
             p -= 5  # nothing to upgrade to yet
-        if not f.production:
+        if not f.production or f.dev_only:
             p -= 25
         f.priority = max(0, min(100, p))
-    findings.sort(key=lambda f: (f.ignored is not None, -f.priority, -SEVERITY_RANK[f.severity], f.title))
+    classify_noise(findings)
+    findings.sort(key=lambda f: (f.ignored is not None, f.noise is not None, -f.priority,
+                                 -SEVERITY_RANK[f.severity], f.title))
 
 
-def counts(findings: list[Finding]) -> dict:
-    active = [f for f in findings if not f.ignored]
+def counts(findings: list[Finding], include_noise: bool = False) -> dict:
+    """Counts of what needs attention: open findings, minus likely noise unless asked."""
+    open_ = [f for f in findings if not f.ignored]
+    active = [f for f in open_ if include_noise or not f.noise]
+    plan = upgrade_plan(active, include_noise=True)
     return {
         "total": len(active),
-        "ignored": len(findings) - len(active),
+        "ignored": len(findings) - len(open_),
+        "noise": len(open_) - len(active),
+        # decisions to make: one per package upgrade, plus every other finding
+        "actions": len(plan) + sum(f.category != "dependency" for f in active),
         "by_severity": {s: sum(f.severity == s for f in active) for s in SEVERITIES},
         "by_category": {c: sum(f.category == c for f in active) for c in sorted({f.category for f in active})},
         "kev": sum(f.kev for f in active),
@@ -172,12 +210,12 @@ def counts(findings: list[Finding]) -> dict:
 
 
 
-def upgrade_plan(findings: list[Finding]) -> list[dict]:
+def upgrade_plan(findings: list[Finding], include_noise: bool = False) -> list[dict]:
     """One row per vulnerable package version: the lowest version that fixes every
     advisory we know of, how many it fixes and how bad the worst one is."""
     groups: dict[tuple, list[Finding]] = {}
     for f in findings:
-        if f.ignored or f.category != "dependency" or not f.package:
+        if f.ignored or (f.noise and not include_noise) or f.category != "dependency" or not f.package:
             continue
         groups.setdefault((f.ecosystem, f.package, f.version), []).append(f)
     plan = []
@@ -198,6 +236,7 @@ def upgrade_plan(findings: list[Finding]) -> list[dict]:
             "worst": worst.severity, "kev": any(f.kev for f in fs),
             "priority": max(f.priority for f in fs),
             "production": any(f.production for f in fs),
+            "dev_only": all(f.dev_only for f in fs),
             "locations": list(dict.fromkeys(l.path for f in sorted(fs, key=lambda f: not f.production)
                                             for l in f.locations)),
             "ids": sorted(f.rule_id for f in fs),

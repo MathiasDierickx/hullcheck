@@ -228,8 +228,15 @@ def _license_finding(p: dict, path: str) -> Finding | None:
     if not bad:
         return None
     pkg = p["package"]
+    bad = [v for v in bad if "classpath-exception" not in v.lower()]  # GPL with Classpath exception: fine to link
+    if not bad:
+        return None
     text = " AND ".join(bad)
-    if any(x in text for x in ("non-standard", "LicenseRef", "Commercial", "BUSL", "Elastic", "Commons-Clause")):
+    eco = (pkg.get("ecosystem") or "").lower()
+    if text == "non-standard" and eco in ("maven", "nuget", "pypi", "rubygems", "go"):
+        sev, why = "low", ("license not recognised: deps.dev could not map the license name in the package "
+                           "metadata to a standard one, which is common for Java, .NET and Python packages")
+    elif any(x in text for x in ("non-standard", "LicenseRef", "Commercial", "BUSL", "Elastic", "Commons-Clause")):
         sev, why = "high", "non-standard or commercial license: check whether your use needs a paid license"
     elif any(x in text and "LGPL" not in text for x in STRONG_COPYLEFT):
         sev, why = "high", "strong copyleft: distributing or offering this as a service may oblige you to publish your source"

@@ -25,7 +25,7 @@ def write_all(out: Path, meta: dict, findings: list[Finding]) -> dict:
 def sarif(meta: dict, findings: list[Finding]) -> dict:
     rules, results = {}, []
     for f in findings:
-        if f.ignored:
+        if f.ignored or f.noise:
             continue
         rid = f.rule_id
         if rid not in rules:
@@ -87,18 +87,18 @@ def markdown(meta: dict, findings: list[Finding], top: int = 25) -> str:
     lines = [
         f"## hullcheck: {meta['target']['name']}",
         "",
-        f"{c['total']} findings: {sev}",
+        f"{c['total']} findings to act on ({c['actions']} decisions): {sev}",
         "",
         f"- Known exploited (CISA KEV): **{c['kev']}**",
         f"- Malicious packages: **{c['malware']}**",
         f"- Disclosed in the last {meta['settings']['recent_days']} days: **{c['recent']}**",
-        f"- In production code: **{c['production']}** (rest is tests, examples, docs, tooling)",
-        f"- Ignored by config: {c['ignored']}",
+        f"- Likely noise, hidden: {c['noise']} (dev-only packages, test code, low-impact advice)",
+        f"- Ignored by config or triage: {c['ignored']}",
         "",
         "| Prio | Severity | Type | Finding | Where | Fix |",
         "|---:|---|---|---|---|---|",
     ]
-    for f in [f for f in findings if not f.ignored][:top]:
+    for f in [f for f in findings if not f.ignored and not f.noise][:top]:
         flags = (" 🔥KEV" if f.kev else "") + (" 🆕" if f.recent else "")
         lines.append(f"| {f.priority} | {f.severity} | {CATEGORIES.get(f.category, f.category)} | "
                      f"{f.title.replace('|', '/')}{flags} | `{_loc(f)}` | {f.fix or ''} |")
@@ -188,15 +188,16 @@ document.getElementById("h").textContent="Security report · "+D.target.name;
 document.getElementById("sub").innerHTML=esc(D.generated)+(D.target.git&&D.target.git.commit?` · <code>${esc(D.target.git.branch)}@${esc(D.target.git.commit.slice(0,10))}</code>`:"")+` · ${esc(D.target.files)} files scanned in ${esc(D.duration_s)} s`;
 const bar=`<div class="bar">${SEV.map(s=>c.by_severity[s]?`<i style="flex:${c.by_severity[s]};background:var(--${s})"></i>`:"").join("")}</div>`;
 document.getElementById("cards").innerHTML=[
- [c.total,"open findings"+bar],
+ [c.total,"to act on"+bar],
+ [c.actions,"decisions (one upgrade fixes a whole package)"],
  [c.by_severity.critical+c.by_severity.high,"critical + high",c.by_severity.critical>0],
  [c.kev,"known exploited (CISA KEV)",c.kev>0],
  [c.malware,"malicious packages",c.malware>0],
  [c.recent,`disclosed last ${D.settings.recent_days} days`],
- [c.production,"in production code"],
+ [c.noise,"likely noise, hidden"],
  [c.fixable,"dependency fixes available"],
 ].map(([n,l,a])=>`<div class="card${a?" alert":""}"><b>${n}</b><span>${l}</span></div>`).join("");
-const state={sev:new Set(),cat:new Set(),prod:false,kev:false,recent:false,ignored:false,q:""};
+const state={sev:new Set(),cat:new Set(),prod:false,kev:false,recent:false,ignored:false,noise:false,q:""};
 const F=document.getElementById("filters");
 function chip(label,on){const b=document.createElement("button");b.className="chip";b.textContent=label;b.setAttribute("aria-pressed","false");b.onclick=()=>{on();b.setAttribute("aria-pressed",b.getAttribute("aria-pressed")==="true"?"false":"true");render()};F.appendChild(b)}
 const tog=(set,v)=>set.has(v)?set.delete(v):set.add(v);
@@ -205,6 +206,7 @@ Object.entries(c.by_category).forEach(([k,n])=>chip(`${CAT[k]||k} ${n}`,()=>tog(
 chip("production only",()=>state.prod=!state.prod);
 chip("KEV",()=>state.kev=!state.kev);
 chip("recent",()=>state.recent=!state.recent);
+if(c.noise)chip(`show likely noise ${c.noise}`,()=>state.noise=!state.noise);
 if(c.ignored)chip(`show ignored ${c.ignored}`,()=>state.ignored=!state.ignored);
 document.getElementById("q").oninput=e=>{state.q=e.target.value.toLowerCase();render()};
 function where(f){if(!f.locations.length)return"";const l=f.locations[0];let s=l.path+(l.line?":"+l.line:"");if(l.commit)s+=` (history ${l.commit})`;if(f.locations.length>1)s+=` +${f.locations.length-1}`;return s}
@@ -215,13 +217,14 @@ function detail(f){
   f.kev?`In CISA KEV since ${f.kev_added||"?"}: exploited in the wild`:"",
   f.epss!=null?`EPSS ${(f.epss*100).toFixed(2)}% chance of exploitation in 30 days (percentile ${Math.round((f.epss_percentile||0)*100)})`:"",
   f.published?"Published: "+f.published.slice(0,10):"",f.cwe.length?"CWE: "+f.cwe.join(", "):"",
-  f.production?"":"Only in tests/examples/docs/tooling",f.ignored?"Ignored: "+f.ignored:""].filter(Boolean);
+  f.production?"":"Only in tests/examples/docs/tooling",f.dev_only?"Only a development/test dependency":"",
+  f.noise?"Likely noise: "+f.noise:"",f.ignored?"Ignored: "+f.ignored:""].filter(Boolean);
  const locs=f.locations.slice(0,20).map(l=>esc(l.path+(l.line?":"+l.line:"")+(l.commit?" @"+l.commit:""))).join("<br>");
  return `<tr class="detail"><td></td><td colspan="6"><div>${facts.map(esc).join(" · ")}</div><pre>${esc(f.description).slice(0,3000)}</pre><div class="muted" style="font:12px ui-monospace,monospace">${locs}</div><div style="margin-top:6px">${refs}</div></td></tr>`}
 function render(){
- const rows=D.findings.filter(f=>(state.ignored||!f.ignored)&&(!state.sev.size||state.sev.has(f.severity))&&(!state.cat.size||state.cat.has(f.category))&&(!state.prod||f.production)&&(!state.kev||f.kev)&&(!state.recent||f.recent)&&(!state.q||JSON.stringify([f.title,f.ids,f.package,f.locations]).toLowerCase().includes(state.q)));
+ const rows=D.findings.filter(f=>(state.ignored||!f.ignored)&&(state.noise||!f.noise||f.ignored)&&(!state.sev.size||state.sev.has(f.severity))&&(!state.cat.size||state.cat.has(f.category))&&(!state.prod||f.production)&&(!state.kev||f.kev)&&(!state.recent||f.recent)&&(!state.q||JSON.stringify([f.title,f.ids,f.package,f.locations]).toLowerCase().includes(state.q)));
  const shown=rows.slice(0,1500);
- document.getElementById("rows").innerHTML=shown.map((f,i)=>`<tr class="row${f.ignored?" ignored":""}" data-i="${D.findings.indexOf(f)}"><td class="prio">${f.priority}</td><td><span class="sev ${f.severity}">${f.severity}</span></td><td>${esc(f.title)}${f.kev?'<span class="tag kev">KEV</span>':""}${f.recent?'<span class="tag new">new</span>':""}${f.production?"":'<span class="tag np">non-prod</span>'}</td><td>${CAT[f.category]||f.category}</td><td class="where">${esc(where(f))}</td><td>${esc(f.fix||"")}</td><td class="muted">${esc(f.sources.join(", "))}</td></tr>`).join("");
+ document.getElementById("rows").innerHTML=shown.map((f,i)=>`<tr class="row${f.ignored||f.noise?" ignored":""}" data-i="${D.findings.indexOf(f)}"><td class="prio">${f.priority}</td><td><span class="sev ${f.severity}">${f.severity}</span></td><td>${esc(f.title)}${f.kev?'<span class="tag kev">KEV</span>':""}${f.recent?'<span class="tag new">new</span>':""}${f.dev_only?'<span class="tag np">dev</span>':f.production?"":'<span class="tag np">non-prod</span>'}${f.noise?'<span class="tag np">noise</span>':""}</td><td>${CAT[f.category]||f.category}</td><td class="where">${esc(where(f))}</td><td>${esc(f.fix||"")}</td><td class="muted">${esc(f.sources.join(", "))}</td></tr>`).join("");
  document.getElementById("shown").textContent=`${rows.length} shown${rows.length>shown.length?" (first 1500 listed)":""}. Click a row for details.`}
 document.getElementById("rows").onclick=e=>{const tr=e.target.closest("tr.row");if(!tr)return;const n=tr.nextElementSibling;if(n&&n.classList.contains("detail")){n.remove();return}tr.insertAdjacentHTML("afterend",detail(D.findings[+tr.dataset.i]))};
 render();

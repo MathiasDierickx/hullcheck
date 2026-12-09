@@ -1,0 +1,14 @@
+{
+  "name": "hullcheck",
+  "description": "hullcheck security scanner plugins for Claude Code",
+  "owner": {
+    "name": "Mathias Dierickx"
+  },
+  "plugins": [
+    {
+      "name": "hullcheck",
+      "source": "./claude-plugin",
+      "description": "Run hullcheck and let Claude triage the findings: check reachability in your code, dismiss false positives with a written reason, and plan the fixes that matter."
+    }
+  ]
+}

@@ -130,6 +130,33 @@ until = "2027-03-31"              # expires, so it gets reviewed again
 
 See [examples/hullcheck.toml](examples/hullcheck.toml).
 
+## Less noise
+
+Scanners report everything; most of it needs no action. hullcheck hides likely noise by
+default and counts **decisions**, not advisories (one upgrade fixes every advisory of a package):
+
+- packages only used for development or tests (read from `package-lock.json`, `pnpm-lock.yaml`,
+  `yarn.lock` and Gradle lockfiles),
+- findings only in tests, examples, docs, fixtures and tooling,
+- low-severity advisories with no sign of exploitation (EPSS < 1%), and low-impact CI, IaC and license advice.
+
+Known-exploited vulnerabilities, malware and secrets in current code are never hidden.
+The report has a "show likely noise" switch; `--all` counts everything, and `--fail-on`
+ignores noise unless `--all` is set.
+
+### Triage with Claude Code
+
+What is left needs judgement: is the vulnerable function called, is the secret real? The
+Claude Code plugin in this repository reads the code per finding, records false positives in
+`.hullcheck.toml` with a one-line reason (`by = "claude-triage"`, expiring after 90 days, so
+they show up in review and in CI), and gives a short fix plan.
+
+```text
+/plugin marketplace add MathiasDierickx/hullcheck
+/plugin install hullcheck@hullcheck
+/hullcheck:triage
+```
+
 ## CI
 
 GitHub Actions:

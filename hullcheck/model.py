@@ -60,6 +60,8 @@ class Finding:
     production: bool = True       # False when every location is test/example/docs
     priority: int = 0
     ignored: str | None = None    # reason, when matched by an ignore rule
+    dev_only: bool = False        # package only used by development or test tooling
+    noise: str | None = None      # why this is probably not worth acting on (hidden by default)
 
     @property
     def ids(self) -> set[str]:
