@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import intel, report, repoadvisories, scanners, triage, workspace
+from . import domains, eol, intel, report, repoadvisories, scanners, triage, workspace
 from .model import SEVERITY_RANK, SEVERITIES
 
 VERSION = "0.1.0"
@@ -128,6 +128,14 @@ def main(argv=None) -> int:
     ap.add_argument("--offline", action="store_true", help="no network: cached databases only, no threat intel")
     ap.add_argument("--sast-rules", action="append", help="extra Opengrep/Semgrep rule file or folder (repeatable)")
     ap.add_argument("--exclude", action="append", default=[], help="glob of paths to leave out (repeatable)")
+    dg = ap.add_argument_group("domain scan (only scan domains you own or may test)")
+    dg.add_argument("--domain", action="append", default=[],
+                    help="also scan this domain: DNS and e-mail security, TLS, HTTP headers, exposures, "
+                         "subdomain takeover and known web CVEs (repeatable)")
+    dg.add_argument("--domain-only", action="store_true", help="scan only the domains, not a repository")
+    dg.add_argument("--no-subdomains", action="store_true", help="do not look up subdomains (passive sources)")
+    dg.add_argument("--max-hosts", type=int, default=25, help="most web hosts to test per run (default 25)")
+    dg.add_argument("--no-tls", action="store_true", help="skip the (slow) testssl.sh TLS check")
     ap.add_argument("--version", action="version", version=VERSION)
     a = ap.parse_args(argv)
     global QUIET
@@ -138,6 +146,10 @@ def main(argv=None) -> int:
         ap.error(f"{target} is not a folder")
     cfg = load_config(target, a.config)
     scfg = cfg.get("scan", {})
+    a.domain = [d.strip().lower().removeprefix("https://").removeprefix("http://").strip("/")
+                for d in [*a.domain, *scfg.get("domains", [])] if d.strip()]
+    # `docker run … --domain x` without a mounted repository: nothing to scan in /src.
+    repo_scan = not a.domain_only and not (a.domain and not any(target.iterdir()))
     fail_on = a.fail_on or scfg.get("fail_on", "none")
     recent_days = a.recent_days or int(scfg.get("recent_days", 30))
     exclude = [*scfg.get("exclude", []), *a.exclude, ".hullcheck", ".hullcheck/**"]
@@ -161,7 +173,7 @@ def main(argv=None) -> int:
     chosen = scanners.ALL
     only = set((a.only or ",".join(scfg.get("only", []))).split(",")) - {""}
     skip = set((a.skip or ",".join(scfg.get("skip", []))).split(",")) - {""}
-    chosen = [s for s in chosen if (not only or s.name in only) and s.name not in skip]
+    chosen = [s for s in chosen if (not only or s.name in only) and s.name not in skip] if repo_scan else []
 
     try:
         with ThreadPoolExecutor(max_workers=len(chosen) or 1) as pool:
@@ -171,19 +183,34 @@ def main(argv=None) -> int:
                 r = fut.result()
                 results.append(r)
                 log(f"{r.name:12} {r.status:7} {r.seconds:>6}s  {r.detail[:200]}")
+        # Steps that need the scanners' output and the workspace.
+        post_findings, repo_info = [], None
+        rel = lambda p: scanners.Scanner.rel(None, ctx, p)  # noqa: E731
+        osv_json = raw / "osv-scanner.json"
+        osv_ok = any(r.name == "osv-scanner" and r.status == "ok" for r in results)
+        if not a.offline and repo_scan:
+            if osv_ok:
+                t1 = time.time()
+                extra, repo_info = repoadvisories.scan(osv_json, [f for r in results for f in r.findings], rel, log)
+                post_findings += extra
+                log(f"{'maintainers':12} {len(extra)} advisories not yet in the public databases "
+                    f"({repo_info['repos_checked']}/{repo_info['repos']} repositories, {round(time.time() - t1)}s)")
+            t1 = time.time()
+            extra = eol.scan(ws, osv_json if osv_ok else None, rel, log)
+            post_findings += extra
+            log(f"{'end-of-life':12} {len(extra)} end-of-life runtimes or frameworks ({round(time.time() - t1)}s)")
+        domain_info = None
+        if a.domain:
+            t1 = time.time()
+            log(f"domains: scanning {', '.join(a.domain)} (only scan domains you own or may test)")
+            dres, domain_info = domains.scan(a.domain, raw, a, log)
+            for r in dres:
+                log(f"{r.name:12} {r.status:7} {r.seconds:>6}s  {r.detail[:200]}")
+            results += dres
     finally:
         workspace.cleanup(ws, temp)
 
-    findings = [f for r in results for f in r.findings]
-    repo_info = None
-    osv_ok = any(r.name == "osv-scanner" and r.status == "ok" for r in results)
-    if osv_ok and not a.offline:
-        t1 = time.time()
-        extra, repo_info = repoadvisories.scan(raw / "osv-scanner.json", findings,
-                                               lambda p: scanners.Scanner.rel(None, ctx, p), log)
-        findings += extra
-        log(f"{'maintainer advisories':12} {len(extra)} not yet in the public databases "
-            f"({repo_info['repos_checked']}/{repo_info['repos']} repositories, {round(time.time() - t1)}s)")
+    findings = [f for r in results for f in r.findings] + post_findings
     for f in findings:
         for loc in f.locations:
             loc.path = workspace.PATH_ALIASES.get(loc.path, loc.path)
@@ -192,6 +219,7 @@ def main(argv=None) -> int:
     if not a.offline:
         intel_info = intel.enrich(findings, recent_days, log)
     intel_info["maintainer_advisories"] = repo_info
+    intel_info["domains"] = domain_info
     findings = triage.dedupe(findings)
     triage.apply_ignores(findings, cfg.get("ignore", []), log)
     findings = triage.group_repeats(findings)
@@ -202,12 +230,12 @@ def main(argv=None) -> int:
         "tool": "hullcheck", "version": VERSION,
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "duration_s": round(time.time() - t0),
-        "target": {"name": os.environ.get("HULLCHECK_NAME") or repo_name(target, is_git), "files": nfiles, "path": str(target),
+        "target": {"name": os.environ.get("HULLCHECK_NAME") or (repo_name(target, is_git) if repo_scan else ", ".join(a.domain)), "files": nfiles, "path": str(target),
                    "git": workspace.git_info(target) if is_git else None},
         "settings": {"fail_on": fail_on, "recent_days": recent_days, "offline": a.offline,
                      "history": ctx.history, "sast_rules": ctx.sast_configs, "exclude": exclude},
         "tools": [{"name": r.name, "version": r.version, "status": r.status, "detail": r.detail,
-                   "seconds": r.seconds, "purpose": next(s.purpose for s in scanners.ALL if s.name == r.name)}
+                   "seconds": r.seconds, "purpose": getattr(r, "purpose", "") or next((s.purpose for s in scanners.ALL if s.name == r.name), "")}
                   for r in sorted(results, key=lambda r: r.name)],
         "intel": intel_info,
         "counts": {**counts, "raw_before_dedupe": raw_count},

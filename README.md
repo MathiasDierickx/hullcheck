@@ -47,7 +47,32 @@ Full report: ./.hullcheck/report.html
 | Infrastructure as code | Terraform, Bicep, ARM, CloudFormation, Kubernetes, Helm, Dockerfiles | Trivy + Checkov |
 | CI/CD pipelines | GitHub Actions injection, over-broad permissions, unpinned actions; Azure Pipelines, GitLab CI | zizmor + Checkov |
 | Licenses | Commercial, non-standard, strong-copyleft and field-of-use licenses in dependencies (e.g. ApexCharts 4+, Hippocratic) | OSV-Scanner + deps.dev, Trivy |
+| End-of-life software | Runtimes, frameworks and base images that no longer get security fixes (Go, .NET, Node, Python, Spring, Hibernate, Angular, Lambda runtimes, Docker `FROM` images…) | endoflife.date |
 | SBOM | CycloneDX bill of materials | Trivy |
+
+### Optional: domains (`--domain`)
+
+Add `--domain example.com` (repeatable) to also check what an outsider sees. Only scan
+domains you own or have written permission to test.
+
+| Check | What | Engine |
+|---|---|---|
+| Subdomains | Passive discovery from certificate logs and DNS datasets | subfinder |
+| E-mail spoofing | SPF, DMARC policy, MX STARTTLS, DNSSEC | checkdmarc |
+| Live hosts | Which hosts answer over HTTP(S), titles, technology | httpx |
+| HTTP headers | HSTS, CSP, clickjacking, nosniff, plain HTTP without redirect | hullcheck |
+| Web exposures | Misconfigurations, exposed files and admin panels, subdomain takeover, known web CVEs; ~15,000 templates updated every run (intrusive, DoS, fuzzing and brute-force templates excluded) | nuclei |
+| TLS | Protocols, ciphers, certificate chain and expiry, TLS vulnerabilities | testssl.sh |
+
+```sh
+# repository and its domains
+docker run --rm -v "$PWD:/src" -v hullcheck-cache:/cache ghcr.io/mathiasdierickx/hullcheck --domain example.com
+# only domains (the report lands in the mounted folder)
+docker run --rm -v "$PWD:/src" -v hullcheck-cache:/cache ghcr.io/mathiasdierickx/hullcheck --domain-only --domain example.com
+```
+
+Options: `--no-subdomains`, `--max-hosts 25`, `--no-tls` (testssl.sh takes about a minute per host).
+Domains can also be listed in `.hullcheck.toml` under `[scan] domains = ["example.com"]`.
 
 Stack detection is automatic: each engine finds the manifests, lockfiles and source
 files it understands. Vulnerability databases and threat feeds are downloaded fresh on
@@ -82,6 +107,7 @@ How the noise is cut:
 hullcheck [repo] [--fail-on high] [--fail-on-production-only] [--offline] [--no-history]
           [--only grype,trivy] [--skip checkov] [--exclude 'docs/**'] [--sast-rules my-rules.yml]
           [--recent-days 14] [--out DIR] [--quiet]
+          [--domain example.com ...] [--domain-only] [--no-subdomains] [--max-hosts 25] [--no-tls]
 ```
 
 Exit code is `1` when `--fail-on` is set and an open finding reaches that severity.
@@ -133,6 +159,10 @@ Your code never does. What hullcheck does send:
 - **Repository names** of your dependencies to api.github.com, to read advisories maintainers
   published that are not in the public databases yet. The wrappers pass your `gh` login token
   (or `GITHUB_TOKEN`) for a higher rate limit; it goes only to GitHub.
+
+- **Product names and versions** of runtimes and frameworks to endoflife.date.
+- With `--domain`: the domain to passive subdomain sources (subfinder), and ordinary HTTP,
+  DNS and TLS requests to the hosts themselves.
 
 `--offline` uses only cached databases and sends nothing.
 

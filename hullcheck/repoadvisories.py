@@ -78,34 +78,91 @@ def packages_from_osv(osv_json: Path) -> list[dict]:
     return out
 
 
+GITHUB_URL = re.compile(r"github\.com[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/#?]|$)", re.I)
+
+
+def _registry_repo(system: str, name: str) -> str | None:
+    """Fallback when deps.dev has no source link: the registry's own metadata."""
+    q = urllib.parse.quote(name, safe="@")
+    try:
+        if system == "npm":
+            d = _get(f"https://registry.npmjs.org/{q.replace('/', '%2F')}/latest")
+            r = d.get("repository")
+            urls = [r.get("url") if isinstance(r, dict) else r, d.get("homepage")]
+        elif system == "rubygems":
+            d = _get(f"https://rubygems.org/api/v1/gems/{q}.json")
+            urls = [d.get("source_code_uri"), d.get("homepage_uri"), d.get("bug_tracker_uri")]
+        elif system == "pypi":
+            d = (_get(f"https://pypi.org/pypi/{q}/json").get("info") or {})
+            urls = list((d.get("project_urls") or {}).values()) + [d.get("home_page")]
+        else:
+            return None
+    except Exception:
+        return None
+    for u in urls:
+        m = GITHUB_URL.search(u or "")
+        if m:
+            return f"{m.group(1)}/{m.group(2)}".lower()
+    return None
+
+
 def _source_repo(system: str, name: str, version: str) -> str | None:
     url = DEPSDEV.format(system=system, name=urllib.parse.quote(name, safe=""),
                          version=urllib.parse.quote(version, safe=""))
     try:
         d = _get(url)
+        for rp in d.get("relatedProjects") or []:
+            key = (rp.get("projectKey") or {}).get("id", "")
+            if rp.get("relationType") == "SOURCE_REPO" and key.startswith("github.com/"):
+                return key[len("github.com/"):].lower()
     except Exception:
-        return None
-    for rp in d.get("relatedProjects") or []:
-        key = (rp.get("projectKey") or {}).get("id", "")
-        if rp.get("relationType") == "SOURCE_REPO" and key.startswith("github.com/"):
-            return key[len("github.com/"):].lower()
-    return None
+        pass
+    return _registry_repo(system, name)
 
 
 def in_range(version: str, spec: str) -> bool:
-    """GitHub range syntax: '>= 6.14.0, < 6.29.2', '<= 3.0.1', '= 1.2.3'."""
-    if not spec:
+    """GitHub range syntax. Normally comma-separated constraints that all apply
+    ('>= 6.14.0, < 6.29.2'), but maintainers also list several ranges in one field
+    ('< 1.1.22, >= 2.0.0 < 2.1.8'). Read it as a sequence of intervals: a new lower
+    bound, or a second upper bound, starts the next interval."""
+    tokens = re.findall(r"(>=|<=|>|<|=)?\s*v?([0-9][^\s,]*)", spec or "")
+    if not tokens:
         return False
+    intervals, cur = [], {}
+    for op, ver in tokens:
+        op = op or "="
+        if op == "=":
+            if cur:
+                intervals.append(cur)
+            intervals.append({"eq": ver})
+            cur = {}
+        elif op in (">=", ">"):
+            if cur:
+                intervals.append(cur)
+            cur = {"lo": (op, ver)}
+        else:
+            if "hi" in cur:
+                intervals.append(cur)
+                cur = {}
+            cur["hi"] = (op, ver)
+    if cur:
+        intervals.append(cur)
     v = version_key(version)
-    for part in spec.split(","):
-        m = re.match(r"\s*(>=|<=|>|<|=)?\s*v?([^\s]+)\s*$", part)
-        if not m:
-            return False
-        op, bound = m.group(1) or "=", version_key(m.group(2))
-        ok = {">=": v >= bound, "<=": v <= bound, ">": v > bound, "<": v < bound, "=": v == bound}[op]
-        if not ok:
-            return False
-    return True
+    for iv in intervals:
+        if "eq" in iv:
+            if v == version_key(iv["eq"]):
+                return True
+            continue
+        ok = True
+        if "lo" in iv:
+            op, b = iv["lo"]
+            ok &= v >= version_key(b) if op == ">=" else v > version_key(b)
+        if "hi" in iv:
+            op, b = iv["hi"]
+            ok &= v <= version_key(b) if op == "<=" else v < version_key(b)
+        if ok:
+            return True
+    return False
 
 
 def scan(osv_json: Path, findings: list[Finding], target_rel, log) -> tuple[list[Finding], dict]:
@@ -124,14 +181,14 @@ def scan(osv_json: Path, findings: list[Finding], target_rel, log) -> tuple[list
     for p in pkgs:
         key = f"{p['ecosystem']}:{p['name']}"
         hit = repo_map.get(key)
-        if not hit or now - hit.get("t", 0) > REPO_MAP_TTL:
+        if not hit or now - hit.get("t", 0) > (REPO_MAP_TTL if hit.get("repo") else 86400) or hit.get("v", 0) < 2:
             todo[key] = p
     if todo:
         with ThreadPoolExecutor(16) as ex:
             repos = ex.map(lambda p: _source_repo(ECOSYSTEMS[p["ecosystem"]][0], p["name"], p["version"]),
                            todo.values())
             for key, repo in zip(todo, repos):
-                repo_map[key] = {"repo": repo, "t": now}
+                repo_map[key] = {"repo": repo, "t": now, "v": 2}
         map_file.write_text(json.dumps(repo_map))
 
     by_repo: dict[str, list[dict]] = {}

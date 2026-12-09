@@ -181,7 +181,7 @@ details.tools{margin-top:24px}details.tools table{font-size:13px}
 <script>
 const D=__DATA__;
 const SEV=["critical","high","medium","low","info"];
-const CAT={malware:"Malicious package",dependency:"Dependency",secret:"Secret",code:"Code (SAST)",iac:"Infra / config",ci:"CI/CD",license:"License"};
+const CAT={malware:"Malicious package",dependency:"Dependency",secret:"Secret",code:"Code (SAST)",iac:"Infra / config",ci:"CI/CD",license:"License",eol:"End of life",domain:"Domain / web"};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const c=D.counts;
 document.getElementById("h").textContent="Security report · "+D.target.name;

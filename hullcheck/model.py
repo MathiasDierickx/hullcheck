@@ -15,6 +15,8 @@ CATEGORIES = {
     "iac": "Infrastructure / config",
     "ci": "CI/CD pipeline",
     "license": "License risk",
+    "eol": "End-of-life software",
+    "domain": "Domain / web exposure",
 }
 
 

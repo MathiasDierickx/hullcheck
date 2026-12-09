@@ -19,6 +19,12 @@ License, the Elastic License or similar "no services" terms are deliberately lef
 | GitLab SAST rules (`rules/lgpl`, derived from njsscan/mobsfscan) | c2968c54 | LGPL-3.0 | same repository |
 | Checkov | 3.4.14 | Apache-2.0 | https://github.com/bridgecrewio/checkov |
 | zizmor | 1.33.1 | MIT | https://github.com/zizmorcore/zizmor |
+| nuclei | 3.11.1 | MIT | https://github.com/projectdiscovery/nuclei |
+| subfinder | 2.17.0 | MIT | https://github.com/projectdiscovery/subfinder |
+| httpx | 1.13.1 | MIT | https://github.com/projectdiscovery/httpx |
+| testssl.sh | 3.2.5 | GPL-2.0 (run as a separate program; unmodified source at the tag linked) | https://github.com/testssl/testssl.sh/tree/v3.2.5 |
+| checkdmarc | 6.0.4 | Apache-2.0 | https://github.com/domainaware/checkdmarc |
+| hullcheck Opengrep rules (`/opt/hullcheck-rules/hullcheck`) | — | Apache-2.0 | this repository, `rules/` |
 | Python | 3.13 | PSF-2.0 | https://www.python.org |
 | Debian base image | slim | various (DFSG) | https://hub.docker.com/_/python |
 
@@ -43,3 +49,6 @@ Not bundled; downloaded fresh on every scan.
 | EPSS scores | FIRST.org: free to use, please cite "EPSS, FIRST.org" |
 | OpenSSF malicious packages (through OSV.dev) | Apache-2.0 |
 | Dependency license data from deps.dev (through OSV-Scanner) | Google Open Source Insights, CC-BY-4.0 |
+| Maintainer advisories (GitHub repository security advisories, REST API) | GitHub API terms; the reviewed Advisory Database is CC-BY-4.0 |
+| End-of-life data from endoflife.date | MIT |
+| nuclei-templates (with `--domain`, updated each run into the cache) | MIT, https://github.com/projectdiscovery/nuclei-templates |

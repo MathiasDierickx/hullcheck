@@ -6,11 +6,18 @@ ARG TRIVY_VERSION=0.77.0
 ARG GRYPE_VERSION=v0.122.1
 ARG OSV_VERSION=v2.7.1
 ARG GITLEAKS_VERSION=v8.30.1
+ARG NUCLEI_VERSION=v3.11.1
+ARG SUBFINDER_VERSION=v2.17.0
+ARG HTTPX_VERSION=v1.13.1
 
 FROM aquasec/trivy:${TRIVY_VERSION} AS trivy
 FROM anchore/grype:${GRYPE_VERSION} AS grype
 FROM ghcr.io/google/osv-scanner:${OSV_VERSION} AS osv
 FROM ghcr.io/gitleaks/gitleaks:${GITLEAKS_VERSION} AS gitleaks
+# Domain scanning (--domain): ProjectDiscovery tools, MIT.
+FROM projectdiscovery/nuclei:${NUCLEI_VERSION} AS nuclei
+FROM projectdiscovery/subfinder:${SUBFINDER_VERSION} AS subfinder
+FROM projectdiscovery/httpx:${HTTPX_VERSION} AS httpx
 
 # SAST engine (Opengrep, LGPL-2.1) and rules (GitLab sast-rules, MIT + LGPL-3.0).
 FROM python:3.13-slim AS sast
@@ -46,14 +53,26 @@ RUN set -eux; \
 FROM python:3.13-slim
 ARG CHECKOV_VERSION=3.4.14
 ARG ZIZMOR_VERSION=1.33.1
+ARG CHECKDMARC_VERSION=6.0.4
+ARG TESTSSL_VERSION=v3.2.5
+ARG TESTSSL_SHA256=23bb53d50ae093b89631e9fff547c087f632bf35f7a3d7dc78dd4ffff56cd779
 
+# git for the repository scan; the rest is what testssl.sh needs.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates \
+ && apt-get install -y --no-install-recommends git ca-certificates curl bsdextrautils dnsutils procps openssl \
  && rm -rf /var/lib/apt/lists/*
+
+# testssl.sh (GPL-2.0, run as a separate program): TLS configuration of web hosts.
+RUN set -eux; \
+    curl -fsSL -o /tmp/testssl.tgz "https://github.com/testssl/testssl.sh/archive/refs/tags/${TESTSSL_VERSION}.tar.gz"; \
+    echo "${TESTSSL_SHA256}  /tmp/testssl.tgz" | sha256sum -c -; \
+    mkdir /opt/testssl && tar xzf /tmp/testssl.tgz -C /opt/testssl --strip-components=1; \
+    rm -rf /tmp/testssl.tgz /opt/testssl/bin/*.Darwin* /opt/testssl/doc /opt/testssl/t; \
+    ln -s /opt/testssl/testssl.sh /usr/local/bin/testssl.sh
 
 # Python tools in their own virtualenvs so their dependency pins never clash.
 RUN set -eux; \
-    for spec in "checkov==${CHECKOV_VERSION}" "zizmor==${ZIZMOR_VERSION}"; do \
+    for spec in "checkov==${CHECKOV_VERSION}" "zizmor==${ZIZMOR_VERSION}" "checkdmarc==${CHECKDMARC_VERSION}"; do \
       name="${spec%%=*}"; \
       python -m venv "/opt/$name"; \
       "/opt/$name/bin/pip" install --no-cache-dir "$spec"; \
@@ -65,6 +84,9 @@ COPY --from=grype /grype /usr/local/bin/grype
 COPY --from=osv /osv-scanner /usr/local/bin/osv-scanner
 COPY --from=gitleaks /usr/bin/gitleaks /usr/local/bin/gitleaks
 COPY --from=sast /opengrep /usr/local/bin/opengrep
+COPY --from=nuclei /usr/local/bin/nuclei /usr/local/bin/nuclei
+COPY --from=subfinder /usr/local/bin/subfinder /usr/local/bin/subfinder
+COPY --from=httpx /usr/local/bin/httpx /usr/local/bin/httpx
 COPY --from=sast /rules /opt/hullcheck-rules
 COPY rules/ /opt/hullcheck-rules/hullcheck/
 
