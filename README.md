@@ -183,12 +183,16 @@ GitHub Actions:
 - uses: actions/checkout@v7
   with: { fetch-depth: 0, persist-credentials: false }
 - id: scan
-  uses: MathiasDierickx/hullcheck@main
+  uses: MathiasDierickx/hullcheck@v0.1.0
   with: { fail-on: high }
 - if: always()
   uses: github/codeql-action/upload-sarif@v4
   with: { sarif_file: "${{ steps.scan.outputs.report-dir }}/report.sarif" }
 ```
+
+`@v0.1.0` runs the image of that release (`ghcr.io/mathiasdierickx/hullcheck:0.1.0`), so CI
+only changes when you bump the version; the vulnerability databases still update every run.
+`@main` follows the latest image.
 
 Full examples (pinned actions, daily schedule): [GitHub](examples/github-workflow.yml),
 [Azure Pipelines](examples/azure-pipelines.yml), [GitLab CI](examples/gitlab-ci.yml).

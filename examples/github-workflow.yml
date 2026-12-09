@@ -19,7 +19,7 @@ jobs:
           fetch-depth: 0         # full history for the secrets-in-history scan
           persist-credentials: false
       - id: scan
-        uses: MathiasDierickx/hullcheck@main   # pin to a release tag or commit
+        uses: MathiasDierickx/hullcheck@v0.1.0
         with:
           fail-on: high
       - if: always()

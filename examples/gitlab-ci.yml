@@ -1,7 +1,7 @@
 # GitLab CI
 hullcheck:
   image:
-    name: ghcr.io/mathiasdierickx/hullcheck:latest
+    name: ghcr.io/mathiasdierickx/hullcheck:0.1
     entrypoint: [""]
   variables:
     GIT_DEPTH: 0

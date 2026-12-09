@@ -11,8 +11,8 @@ inputs:
     description: Extra hullcheck arguments
     default: ""
   image:
-    description: Image to run
-    default: ghcr.io/mathiasdierickx/hullcheck:latest
+    description: Image to run (default the image of the same release as this action, e.g. @v0.1.0 runs :0.1.0; @main runs :latest)
+    default: ""
 outputs:
   report-dir:
     description: Folder with report.html, report.json, report.sarif, summary.md and sbom.cdx.json
@@ -24,11 +24,18 @@ runs:
       shell: bash
       env:
         IMAGE: ${{ inputs.image }}
+        ACTION_REF: ${{ github.action_ref }}
         FAIL_ON: ${{ inputs.fail-on }}
         EXTRA_ARGS: ${{ inputs.args }}
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
+        if [ -z "$IMAGE" ]; then
+          case "$ACTION_REF" in
+            v[0-9]*) IMAGE="ghcr.io/mathiasdierickx/hullcheck:${ACTION_REF#v}" ;;
+            *) IMAGE="ghcr.io/mathiasdierickx/hullcheck:latest" ;;
+          esac
+        fi
         out="$RUNNER_TEMP/hullcheck"; mkdir -p "$out"
         echo "dir=$out" >> "$GITHUB_OUTPUT"
         rc=0
