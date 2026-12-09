@@ -126,7 +126,10 @@ def _host(x: dict) -> str:
 
 # --------------------------------------------------------------------------- #
 def _checkdmarc(domains: list[str], raw: Path):
-    out = _run(["checkdmarc", "-f", "json", *domains], raw / "checkdmarc.log", 300)
+    # Public resolvers with a longer timeout: Docker's built-in DNS forwarder times out on
+    # the many lookups checkdmarc makes, which shows up as bogus record errors.
+    out = _run(["checkdmarc", "-f", "json", "-n", "1.1.1.1", "8.8.8.8", "-t", "6", *domains],
+               raw / "checkdmarc.log", 300)
     (raw / "checkdmarc.json").write_text(out.stdout)
     data = json.loads(out.stdout or "[]")
     data = data if isinstance(data, list) else [data]
@@ -159,6 +162,8 @@ def _checkdmarc(domains: list[str], raw: Path):
                 add(dom, "dmarc-none", "DMARC policy is p=none", "medium",
                     "p=none only monitors: spoofed mail is still delivered. Move to p=quarantine, then p=reject.")
         for w in (spf.get("warnings") or []) + (dmarc.get("warnings") or []):
+            if "timed out" in w or "resolution lifetime" in w:
+                continue  # our resolver, not their records
             add(dom, "dns-warning", f"DNS mail record warning: {w[:80]}", "low", w)
         mx = d.get("mx") or {}
         for h in mx.get("hosts") or []:

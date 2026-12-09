@@ -154,7 +154,7 @@ def classify_noise(findings: list[Finding]) -> None:
             f.noise = "informational"
         elif f.category == "dependency" and f.severity == "low" and (f.epss or 0) < 0.01:
             f.noise = "low severity and no sign of exploitation (EPSS < 1%)"
-        elif f.category in ("ci", "iac", "license") and f.severity == "low":
+        elif f.category in ("ci", "iac", "license", "domain") and f.severity == "low":
             f.noise = "low-impact hardening or compliance advice"
 
 
